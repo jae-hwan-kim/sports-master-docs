@@ -1,16 +1,17 @@
 # 개발 진행 현황
 
 > 새 세션 시작 시 이 문서를 먼저 읽어 컨텍스트를 복원하세요.
-> 최종 갱신: 2026-09-29 (git + 파일 실측 기준)
+> 최종 갱신: 2026-12-07 (git + 파일 실측 기준)
 
 ---
 
 ## 현재 단계
 
-**명인(Master) 플로우 FE/BE 구현 완료 · 고객(Customer) 플로우 착수 단계**
+**스토어 심사 대응 기능 구현·운영 배포 완료 · 마켓 출시 준비 중**
 
-- BE: 7개 모듈 가동 중, 고객 전용 모듈 미구현
-- FE: 명인 화면 전량 완료, 고객 탭 네비게이터 + 프로필/설정까지 작성 (홈/탐색은 스텁)
+- BE: 15개 도메인 모듈 가동 중 (Railway 운영 배포). 신고·차단, 탈퇴 익명화, 관리 화면, 약관 웹페이지 추가. 채팅/일정/광고 모듈 미구현
+- FE: 명인·고객 화면 전량 구현 + 신고·차단·약관 동의. Android preview APK + iOS TestFlight 배포 중
+- 출시: Google·Apple 모두 개인 계정으로 먼저 출시 후 회사 계정으로 이전 (2026-11-29 확정, 대한민국만 배포)
 
 ---
 
@@ -20,29 +21,51 @@
 
 | 리포 | 최근 커밋 | 작업 상태 |
 |------|-----------|-----------|
-| `sports-master-web` | `b3181bf` chore(eas): 빌드 프로필별 environment 및 iOS 리소스 설정 추가 | 클린 (upstream 미설정 — 푸시 안 됨) |
-| `sports-master-api` | `0d4e2bb` chore: dto-to-module 워크플로우 추가 | 클린 (origin/main 대비 ahead 28) |
-| `sports-master-docs` | `b46346f` docs: 기술 스택 최신화 (Expo 57, 소셜 인증 SDK) | 클린 (ahead 9) |
+| `sports-master-web` | `c9a7cc9` feat: 탈퇴 시 Apple 연결 해제를 위한 재인증 추가 | **`feat/store-review` 브랜치**, origin 푸시됨, main 미병합 |
+| `sports-master-api` | `d5d3a50` feat: /legal 목차 페이지 추가 | **`feat/store-review` 브랜치**, origin 푸시됨, main 미병합 |
+| `sports-master-docs` | 이 문서 갱신 커밋 | main (HTTPS 리모트 인증 실패 시 SSH URL로 푸시) |
 | `sports-master` (루트) | `0fc6e4e` feat: 명인 탭 네비게이터 구성 | 서브 디렉터리 전부 untracked 상태 유지, 리모트 없음 |
 
-> 2026-09-29에 web의 미커밋 37파일(+1858줄)을 기능 단위 14커밋으로 분리했다. `git write-tree`로 index를 스냅샷한 뒤 그룹별로 복원해 커밋하는 방식을 썼다 — index와 worktree가 서로 다른 2겹 상태(`MM`)인 파일이 5개 있었기 때문.
-> **어느 레포도 아직 푸시되지 않았다.**
+---
+
+## 배포
+
+| 대상 | 방법 | 최근 배포 |
+|------|------|-----------|
+| API | `railway up -p c47ff39d-74a9-48d0-a6f6-c10750fe602c -e production -s sports-master-api` (작업트리 업로드) → `sports-master-api-production.up.railway.app` | 2026-12-07 (`feat/store-review` 작업트리) |
+| Android (테스트) | `eas build -p android --profile preview` (APK) | 12/4 이후 빌드에 심사 대응 기능 포함 |
+| Android (스토어) | `eas build -p android --profile production` (AAB) → `eas submit` (internal 트랙) | Play 계정 준비 중 |
+| iOS | `eas build -p ios --profile production --auto-submit` → TestFlight | 12/4 이후 빌드에 심사 대응 기능 포함 |
+
+- **운영 Railway 프로젝트는 `accurate-art`(`c47ff39d-…`, Postgres 포함)**. api 폴더에 연결된 `sports-master-api` 프로젝트는 비어 있는 옛 프로젝트라 railway 명령에 `-p`/`-e`/`-s`를 반드시 붙인다 (12/7 한 번 잘못 배포한 적 있음)
+- Railway `NODE_ENV=staging` (12/7 확인) → TypeORM `synchronize: true`, `migrationsRun: false`. `src/migrations`에 마이그레이션 5개가 있지만 `NODE_ENV=production`으로 바꿀 때부터 실행됨
+- 파일 업로드: Cloudflare R2 (`common/storage/storage.service.ts`)
+- EAS 무료 플랜은 월 Android 빌드 한도가 있음 → 소진 시 `eas build --local` 사용
+- `railway logs`에 `Starting Container`만 보이는 경우가 있음 → `/swagger` 응답으로 기동 확인
 
 ---
 
 ## BE (NestJS + TypeORM + PostgreSQL)
 
-### 가동 중인 모듈 — `app.module.ts` 등록 7개
+### 가동 중인 모듈 — `app.module.ts` 등록
 
 | 모듈 | 주요 엔드포인트 |
 |------|-----------------|
-| `auth` | `POST /auth/login` `register` `refresh` `logout`, 소셜 3종(`kakao`/`google`/`apple`), `GET /auth/kakao/callback`(리다이렉트 중계), `check-email` `check-nickname` |
-| `users` | `GET/PATCH /users/me`, `PATCH /users/mode`(명인↔고객 모드 전환), `DELETE /users/withdraw` |
-| `expert-profiles` | `GET/POST/PATCH /expert-profiles/me`, `POST me/images` `me/certificates`, `DELETE me/images/:index` |
-| `certifications` | `GET/POST /certifications` |
-| `diagnoses` | `GET /diagnoses/incoming`, `PATCH /:id/view`(열람 처리), `DELETE /:id` |
-| `reviews` | 목록, `GET /reviews/me/summary`, `POST /:id/delete-request`, `POST /review-request`(리뷰 링크 요청) |
-| `home` | `GET /home/diagnosis-requests/preview`, `GET /home/expert-grade` |
+| `auth` | `POST /auth/login` `register` `refresh` `logout`, 소셜 3종(`kakao`/`google`/`apple`), `GET kakao/callback`, `check-email` `check-nickname`, `DELETE withdraw` |
+| `users` | `GET/PATCH /users/me` |
+| `expert-profiles` | `GET/POST/PATCH /expert-profiles/me`, `POST me/uploads`, `GET /expert-profiles`(명인탐색 목록), `GET /:id` |
+| `certifications` | `POST /certifications`, `GET me`, `GET`, `PATCH /:id/status`(관리자 승인) |
+| `diagnoses` | `POST /diagnoses`, `GET my-sent`, `GET incoming`, `PATCH /:id/view`, `DELETE /:id` |
+| `reviews` | `POST`, `GET link`, `GET me` `me/summary`, `GET experts/:id` `experts/:id/summary`, `GET written-by-me`, `PATCH/DELETE /:id`, `POST /:id/delete-request` |
+| `home` | `GET expert-grade` `featured-experts`(이달의 소개 명인) `diagnosis-requests/preview`, `POST review-request`, `PATCH mode`(명인↔고객 전환) |
+| `customer-profiles` | `GET regions`, `GET/PATCH me` |
+| `favorite-experts` | `POST/DELETE /:expertProfileId`, `GET /:id/status`, `GET me` |
+| `ai-recommendations` | `GET /recommendations/masters` (빠른 추천) |
+| `r` (리뷰 링크 중계) | `GET /r/review` — https 링크 → 앱 딥링크 리다이렉트 |
+| `moderation` | `POST /reports`(신고), `POST/GET /blocks`, `DELETE /blocks/:id`(차단·해제). 금칙어 검사, 차단·숨김 콘텐츠 노출 필터 |
+| `admin-auth` | `POST /admin/login` — 관리자 계정 로그인. 같은 아이디 5회 실패 시 15분 잠금(서버 메모리, 재시작 시 초기화) |
+| `admin` | `GET /admin`(관리 화면 HTML), `summary`, 신고 `reports/:id/resolve·reject·revert`, 리뷰 삭제요청 `delete-requests/:id/approve·reject`, `users` 검색·`users/:id/delete`, 자격증 `certifications/:id/approve·reject` |
+| `legal` | `GET /legal`(목차), `terms`, `privacy`, `account-deletion`, `support` — 스토어 제출용 웹페이지 |
 
 ### 공통 인프라
 
@@ -50,41 +73,68 @@
 - `common/filters/global-exception.filter.ts`
 - `common/guards/` — `jwt-auth.guard.ts`, `admin-guard.ts`
 - `common/decorators/api-data-response.decorator.ts` — Swagger 응답 스키마
+- `common/storage/` — R2 업로드
 - `config/logger.config.ts` — Winston
 
-### Entity/DTO만 있고 모듈 미구현 (harness 생성물, 방치 중)
+### 주요 변경 (2026-09-29 이후)
 
-`chat-rooms`, `schedules`, `favorite-experts`, `ad-campaigns`, `customer-profiles`, `ai-recommendations`
+- 탈퇴 시 unique 컬럼 null 처리 → 같은 email/nickname 재가입 허용, 소셜 탈퇴 후 재로그인 시 온보딩 재진입
+- 명인 프로필 자동 생성, 리뷰 평점 반영, 명인 단위 리뷰 링크
+- 이달의 소개 명인 승인 조건 제거, 닉네임 fallback(`name` 컬럼)
 
-→ **고객 플로우 진행 시 `customer-profiles`, `favorite-experts`가 먼저 필요**
+### 스토어 심사 대응 (2026-12-04 ~ 12-07, `feat/store-review`)
+
+- DB: 숨김(`hiddenAt`)·약관 동의·신고·차단·관리자 계정 테이블/컬럼 추가 (마이그레이션 `1794200000000`~`1794400000000`)
+- 이용약관 동의 기록, 정지 계정 로그인 차단
+- **탈퇴 = 익명화**: 이메일·닉네임·전화번호 삭제 + 비활성화, 명인은 프로필·자격증 URL 삭제와 받은 리뷰 숨김, 고객이 쓴 리뷰는 숨김·내용 삭제. Apple 로그인은 연결 해제. 기존 탈퇴자는 `scripts/anonymize-withdrawn.ts`
+- 관리 화면(`/admin`): 로그인 + 탭(신고 / 리뷰 삭제 요청 / 자격증 검수 / 계정 삭제). 처리자는 DB에 기록, 계정 삭제만 서버 로그에 기록. 기존 `X-Admin-Key`는 API용으로만 남음
+  - 신고 조치 시 같은 대상의 다른 대기 신고도 함께 조치 완료, 기각은 한 건만
+  - 리뷰 삭제 요청 승인 = 숨김 + 평점 재계산 (복구 버튼 없음)
+  - 계정 삭제 탭은 가입 이메일을 정확히 입력해야 검색됨. 앱과 같은 익명화, 되돌릴 수 없음
+- 관리자 계정 생성·비밀번호 변경: `railway run -p c47ff39d-74a9-48d0-a6f6-c10750fe602c -e production -s Postgres node dist/scripts/create-admin.js --username=<아이디> --name=<표시이름>` (별도 터미널, 같은 아이디면 비밀번호 재설정). 운영에 `admin` 계정 생성됨 — 임시 비밀번호라 변경 필요
+
+### Entity/DTO만 있고 모듈 미구현
+
+`chat-rooms`, `schedules`, `ad-campaigns`
 
 ---
 
 ## FE (React Native + Expo)
 
-### 완료 (커밋됨) — 명인 플로우
+### 명인 플로우
 
-- **인증**: `Onboarding` → `Login`(446줄, 소셜 3종 포함) → `SignUp`(511줄, 닉네임/이메일 중복검증) → `SignUpRoleSelect` → `MasterVerification`(259줄) → `MasterWelcome`
-- **명인 탭** (`MasterTabNavigator`): `MasterHome`(413줄) / `MasterDiagnosis` / `MasterProfile`
-- **명인 프로필 스택** (`MasterProfileStackNavigator`): `MasterDetailProfile`(348줄), `MasterDetailProfileEdit`(473줄), `MasterProfileEdit`, `MasterReview`(372줄), `MasterSettings`, `MasterMessageGuide`
-- **공용 컴포넌트**: `Button` `TextField` `Checkbox` `Chip` `StarRating` `RoleCard` `ScreenHeader` `ConfirmDialog` `DiagnosisRequestCard/Modal`
-  - `components/profile/` — `ProfileCard` `KeywordChipInput` `ImageUploadGrid` `RegionSelector`
-  - `components/review/` — `RatingsSummary` `ReviewFilterTabs` `ReviewItem` `ReviewInfoModal` `DeleteRequestDialog`
-- **훅 25개** (`src/hooks/`) — 인증/프로필/리뷰/진단 전 영역 TanStack Query 연동
-- **디자인 시스템 정착**: `tailwind.config.js`에 컬러 토큰(`black` `white` `gray1~3` `primary` `secondary` `dialog*`), `fontSize`(`title` `main` `small1~3` `popup-*`), `boxShadow.card` 등록 완료. Pretendard 3 weight `App.tsx`에서 `useFonts`로 로드 중
+- **인증**: `Onboarding` → `Login`(소셜 3종) → `SignUp` → `SignUpRoleSelect` → `MasterVerification` → `MasterWelcome`
+- **명인 탭** (`MasterTabNavigator`): `MasterHome` / `MasterDiagnosis` / `MasterProfile`
+- **명인 프로필 스택** (`MasterProfileStackNavigator`): `MasterDetailProfile`, `MasterDetailProfileEdit`, `MasterProfileEdit`, `MasterReview`, `MasterSettings`, `MasterMessageGuide`, `MasterPhoneChange`
 
-### 완료 (커밋됨) — 고객 플로우 착수분
+### 고객 플로우
 
-- `navigation/CustomerTabNavigator.tsx` — 홈/명인탐색/프로필 3탭, 커스텀 탭바
-- `screens/CustomerProfile/`(186줄), `screens/CustomerSettings/`(441줄) — 구현됨
-- `screens/CustomerExplore/`(11줄) — **스텁, 내용 없음**
-- `screens/MasterPhoneChange/`(118줄)
-- `components/profile/RegionSelector.tsx`(+383줄), `KeywordChipInput.tsx` — 프리셋 기반 최대 3개 선택으로 개편
-- `screens/MasterDetailProfileEdit`(+239줄), `MasterDetailProfile` — 센터연락처 추가, 이미지 5 → 3개
+- **고객 탭** (`CustomerTabNavigator`): `CustomerHome` / `CustomerExplore`(명인탐색) / `CustomerProfile`
+- **온보딩 설문**: `CustomerWelcome` → `RegionSelectQ1` → `OnboardingQ2GenderAge` → `SurveyKeywordSelect` → `RecommendedMasters`
+- **명인 빠른추천**: `MasterQuickRecommend` → `RecommendedMasters`
+- **명인 상세·저장**: `CustomerMasterDetail`, `FavoriteExperts`
+- **리뷰**: `ReviewWrite`, `MyReviews`, `MyReviewEdit`
+- **설정**: `CustomerSettings` (명인 모드 전환 토글)
+- **신고·차단** (12/4): 신고·차단 화면, 차단 목록, 문의하기. 가입 시 이용약관 필수 동의, 약관·처리방침 모달(11/27)에 신고·차단·탈퇴 처리·위탁 업체 반영. 탈퇴 시 Apple 재인증 후 연결 해제
+- `ModeHomeNavigator`가 명인/고객 모드에 따라 홈 분기
 
-`RootNavigator`에 `CustomerHome`(= CustomerTabNavigator), `CustomerSettings`, `MasterPhoneChange` 등록 완료.
+### 공통
 
-> `screens/CustomerHome/CustomerHomeScreen.tsx`는 `CustomerTabNavigator`로 교체되면서 **참조가 끊긴 상태**로 남아 있다.
+- 컴포넌트: `components/` 루트 + `expert/` `onboarding/` `profile/` `review/`
+- 훅 44개 (`src/hooks/`) — TanStack Query 연동
+- `Text` → `AppText` 전환, 폰트 스케일 제한 적용. Pretendard Regular/SemiBold/Bold
+- `schema.ts`는 운영 API Swagger 기준으로 재생성
+
+### QA 진행
+
+| 차수 | 날짜 | 주요 내용 |
+|------|------|-----------|
+| 1~2차 | 10-25 | 홈 인사말, 링크 보내기, 온보딩 여백, 뒤로가기 정리 |
+| 3차 | 10-26 | 빈 화면, 모드 토글, 프로필 저장·업로드 연동 |
+| 4차 | 10-26 | 계정설정·명인홈·상세수정·진단요청·명인탐색 400 |
+| 5차 | 10-27 | 빠른추천·설문 Q1~Q3, 리뷰 작성/수정·삭제, 저장한명인 |
+| 6차 | 10-28 | 명인 상세 키워드 칩 레이어, 상세프로필 이미지 크게보기, 추천명인 종료 버튼 위치 |
+| 이후 | 11-17 ~ 12-02 | 명인 등급 메달, 표시 이름·소개글 편집, 채팅URL 분리, 고객 설정·마이페이지 스타일, 닉네임 색상 Figma 맞춤 |
 
 ### 소셜 로그인 구현 방식
 
@@ -115,11 +165,18 @@
 
 ## 다음 할 일
 
-1. **고객 화면 마무리** — `CustomerExploreScreen`이 11줄 스텁 상태. 고객 홈은 `CustomerTabNavigator`의 홈 탭으로 재구성 필요
-2. **고객 BE 모듈 구현** — `customer-profiles`, `favorite-experts` (Entity/DTO는 이미 존재)
-3. **미사용 `screens/CustomerHome/` 정리** — `CustomerTabNavigator`로 교체되어 참조가 끊김
-4. **eslint 에러 4건 해결** — `RatingsSummary`(미사용 인자), `ReviewItem`/`MasterHome`(미사용 import), `MasterReviewScreen:98`(no-unused-expressions, 실제 버그 가능성). `bb5d0d2` 이전부터 존재
-5. **각 레포 푸시** — web은 upstream 미설정, api ahead 28, docs ahead 9
+1. **운영 `admin` 비밀번호 변경**, 기획자용 계정(예: `planner`) 생성 — 처리자 구분용
+2. **기획자 확인** — 관리 화면·`/legal` 페이지·12/4 이후 앱 빌드 점검 요청
+   - 기획 결정 대기 A~F (탈퇴자 리뷰는 일단 평점에서 제외로 구현 — 답이 다르면 `refresh-expert-stats.ts` 수정)
+   - 처리방침 법적 검토: 국외 이전 국가, 증상(건강정보) 별도 동의, 운영자 개인 이메일 공개 여부
+3. **남은 실기기 확인** — Android 신고·차단·탈퇴, 소셜 로그인 탈퇴 시 Apple 연결 해제, R2 파일 실제 삭제 (iOS 시뮬레이터는 12/4 확인 완료). Apple 연결 해제용 키 3종은 Railway에 직접 입력 필요
+4. **자격증 검수 결과의 앱 반영 여부 기획 결정** — 지금은 승인해도 명인 프로필 인증 표시가 바뀌지 않고, 명인은 반려 사실·사유를 알 수 없음
+5. **`feat/store-review` → main 병합** (web·api)
+6. **마켓 출시** — Play: 비판매자 선언(개인 계정), production AAB 빌드·internal 트랙 제출. iOS: App Store 정보 입력·심사 제출
+7. **회사 계정 이전 준비** — 대표 서면 합의, D-U-N-S 신청. 수익 기능 출시·퇴사·2027-03 중 가장 빠른 시점 전에 이전
+8. **운영 `NODE_ENV=production` 전환** — 전환 시 synchronize 꺼지고 마이그레이션 자동 실행
+9. **미구현 모듈** — `chat-rooms`, `schedules`, `ad-campaigns` (기획 확정 후)
+10. **docs 리모트 SSH 전환 검토** — HTTPS 푸시 인증 실패
 
 ---
 
@@ -135,6 +192,8 @@
 | API baseURL | `EXPO_PUBLIC_API_URL`, 미설정 시 dev fallback (Android는 `10.0.2.2:3000`, iOS는 `localhost:3000`) |
 | 구글 클라이언트 ID | iOS는 iOS 유형, Android는 **Web 유형**(네이티브 SDK가 사용). Android 유형 클라이언트는 패키지명+SHA-1 검증 전용으로 콘솔에만 존재 — 삭제 시 `DEVELOPER_ERROR` |
 | `session/` git 추적 | 추적함 — docs 레포의 문서이고 세션 간 컨텍스트 복원이 목적 |
+| 탈퇴 처리 | hard delete 대신 익명화 (2026-12-04) |
+| 스토어 계정 | Google·Apple 개인 계정으로 먼저 출시 → 회사 계정으로 이전. 배포 국가는 대한민국만 (2026-11-29) |
 
 ---
 
@@ -151,10 +210,12 @@
 
 | 영역 | 스택 |
 |------|------|
-| API | NestJS + TypeORM + PostgreSQL (Docker) |
+| API | NestJS + TypeORM + PostgreSQL (Railway) |
 | 앱 | React Native (Expo 57) + NativeWind + Zustand + TanStack Query + Axios + Zod |
 | 소셜 인증 | google-signin (네이티브 SDK) + expo-apple-authentication + expo-web-browser(카카오) |
 | 패키지 매니저 | pnpm |
 | API 문서 | Swagger (`/swagger`) |
+| 파일 저장 | Cloudflare R2 |
+| 배포 | Railway (API), EAS Build/Submit (앱) |
 | 에러 트래킹 | Sentry |
 | 로깅 | Winston + nest-winston |
